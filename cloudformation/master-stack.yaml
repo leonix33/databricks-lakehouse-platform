@@ -1,0 +1,149 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Master Stack for Databricks Lakehouse Platform - Orchestrates all components'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - prod
+    Description: Environment type
+
+  DatabricksAccountId:
+    Type: String
+    Description: Databricks Account ID
+    NoEcho: true
+
+  GovAccountId:
+    Type: String
+    Description: Gov/Global AWS Account ID
+    NoEcho: true
+
+  GovS3BucketName:
+    Type: String
+    Description: Gov account S3 bucket name (base-house)
+
+  CommercialS3BucketName:
+    Type: String
+    Description: Commercial account S3 bucket name
+
+  AllowedIPRange:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: IP range allowed to access workspace
+
+  ProjectName:
+    Type: String
+    Default: databricks-lakehouse
+    Description: Project name for tagging
+
+Resources:
+  # VPC and Networking Stack
+  NetworkingStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub 'https://s3.amazonaws.com/${DeploymentBucket}/templates/databricks-workspaces.yaml'
+      Parameters:
+        Environment: !Ref Environment
+        DatabricksAccountId: !Ref DatabricksAccountId
+        AllowedIPRange: !Ref AllowedIPRange
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Cross-Account IAM Roles
+  IAMStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub 'https://s3.amazonaws.com/${DeploymentBucket}/templates/cross-account-iam.yaml'
+      Parameters:
+        GovAccountId: !Ref GovAccountId
+        CommercialAccountId: !Ref AWS::AccountId
+        GovS3BucketName: !Ref GovS3BucketName
+        CommercialS3BucketName: !Ref CommercialS3BucketName
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  # S3 Buckets for Data Lake Layers
+  DataLakeStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub 'https://s3.amazonaws.com/${DeploymentBucket}/templates/data-lake-buckets.yaml'
+      Parameters:
+        Environment: !Ref Environment
+        ProjectName: !Ref ProjectName
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Deployment bucket for CloudFormation templates
+  DeploymentBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'databricks-cfn-templates-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+Outputs:
+  VPCId:
+    Description: VPC ID for Databricks
+    Value: !GetAtt NetworkingStack.Outputs.VPCId
+    Export:
+      Name: !Sub '${AWS::StackName}-VPC-ID'
+
+  PrivateSubnet1:
+    Description: Private Subnet 1 ID
+    Value: !GetAtt NetworkingStack.Outputs.PrivateSubnet1Id
+
+  PrivateSubnet2:
+    Description: Private Subnet 2 ID
+    Value: !GetAtt NetworkingStack.Outputs.PrivateSubnet2Id
+
+  SecurityGroupId:
+    Description: Security Group ID
+    Value: !GetAtt NetworkingStack.Outputs.SecurityGroupId
+
+  WorkspaceRoleArn:
+    Description: Databricks Workspace IAM Role ARN
+    Value: !GetAtt NetworkingStack.Outputs.WorkspaceRoleArn
+
+  CrossAccountRoleArn:
+    Description: Cross-Account IAM Role ARN
+    Value: !GetAtt IAMStack.Outputs.CrossAccountRoleArn
+
+  UnityCatalogMetastoreRoleArn:
+    Description: Unity Catalog Metastore Role ARN
+    Value: !GetAtt IAMStack.Outputs.UnityCatalogMetastoreRoleArn
+
+  ExternalLocationRoleArn:
+    Description: External Location Role ARN
+    Value: !GetAtt IAMStack.Outputs.ExternalLocationRoleArn
+
+  RootBucketName:
+    Description: Databricks Root Bucket
+    Value: !GetAtt NetworkingStack.Outputs.RootBucketName
+
+  DataLakeBuckets:
+    Description: Data Lake S3 Buckets
+    Value: !GetAtt DataLakeStack.Outputs.BucketNames
+
+  DeploymentBucket:
+    Description: CloudFormation templates bucket
+    Value: !Ref DeploymentBucket

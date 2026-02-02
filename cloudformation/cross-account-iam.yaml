@@ -1,0 +1,254 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Cross-Account IAM Roles for Gov to Commercial Databricks Access'
+
+Parameters:
+  GovAccountId:
+    Type: String
+    Description: AWS Account ID of Gov/Global account
+    NoEcho: true
+
+  CommercialAccountId:
+    Type: String
+    Description: AWS Account ID of Commercial account
+    NoEcho: true
+
+  GovS3BucketName:
+    Type: String
+    Description: Name of S3 bucket in Gov account (base-house)
+
+  CommercialS3BucketName:
+    Type: String
+    Description: Name of S3 bucket in Commercial account
+
+Resources:
+  # IAM Role in Commercial Account for accessing Gov data
+  CommercialCrossAccountRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: databricks-cross-account-read-role
+      Description: Allows Databricks in Commercial account to read Gov S3 data
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::${CommercialAccountId}:root'
+            Action: 'sts:AssumeRole'
+            Condition:
+              StringEquals:
+                'sts:ExternalId': 'databricks-unity-catalog'
+      ManagedPolicyArns:
+        - 'arn:aws:iam::aws:policy/ReadOnlyAccess'
+      Tags:
+        - Key: Name
+          Value: databricks-cross-account-role
+        - Key: Purpose
+          Value: Cross-account data access
+
+  # Policy for reading Gov S3 bucket
+  GovS3ReadPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: gov-s3-read-policy
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ListGovBucket
+            Effect: Allow
+            Action:
+              - 's3:ListBucket'
+              - 's3:GetBucketLocation'
+            Resource: !Sub 'arn:aws:s3:::${GovS3BucketName}'
+          - Sid: ReadGovObjects
+            Effect: Allow
+            Action:
+              - 's3:GetObject'
+              - 's3:GetObjectVersion'
+            Resource: !Sub 'arn:aws:s3:::${GovS3BucketName}/*'
+          - Sid: ListAllBuckets
+            Effect: Allow
+            Action:
+              - 's3:ListAllMyBuckets'
+              - 's3:GetBucketLocation'
+            Resource: '*'
+      Roles:
+        - !Ref CommercialCrossAccountRole
+
+  # Policy for Glue Catalog access
+  GlueCatalogAccessPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: glue-catalog-cross-account-policy
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: GlueCatalogRead
+            Effect: Allow
+            Action:
+              - 'glue:GetDatabase'
+              - 'glue:GetDatabases'
+              - 'glue:GetTable'
+              - 'glue:GetTables'
+              - 'glue:GetPartition'
+              - 'glue:GetPartitions'
+              - 'glue:BatchGetPartition'
+            Resource:
+              - !Sub 'arn:aws:glue:${AWS::Region}:${GovAccountId}:catalog'
+              - !Sub 'arn:aws:glue:${AWS::Region}:${GovAccountId}:database/*'
+              - !Sub 'arn:aws:glue:${AWS::Region}:${GovAccountId}:table/*/*'
+      Roles:
+        - !Ref CommercialCrossAccountRole
+
+  # Unity Catalog Metastore IAM Role
+  UnityCatalogMetastoreRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: unity-catalog-metastore-role
+      Description: IAM role for Unity Catalog metastore access
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: glue.amazonaws.com
+            Action: 'sts:AssumeRole'
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::414351767826:root'  # Databricks AWS Account
+            Action: 'sts:AssumeRole'
+      Tags:
+        - Key: Name
+          Value: unity-catalog-metastore-role
+
+  # Unity Catalog S3 Access Policy
+  UnityCatalogS3Policy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: unity-catalog-s3-access
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: CommercialBucketAccess
+            Effect: Allow
+            Action:
+              - 's3:GetObject'
+              - 's3:PutObject'
+              - 's3:DeleteObject'
+              - 's3:ListBucket'
+              - 's3:GetBucketLocation'
+            Resource:
+              - !Sub 'arn:aws:s3:::${CommercialS3BucketName}'
+              - !Sub 'arn:aws:s3:::${CommercialS3BucketName}/*'
+          - Sid: GovBucketReadAccess
+            Effect: Allow
+            Action:
+              - 's3:GetObject'
+              - 's3:ListBucket'
+              - 's3:GetBucketLocation'
+            Resource:
+              - !Sub 'arn:aws:s3:::${GovS3BucketName}'
+              - !Sub 'arn:aws:s3:::${GovS3BucketName}/*'
+      Roles:
+        - !Ref UnityCatalogMetastoreRole
+
+  # Unity Catalog Glue Access Policy
+  UnityCatalogGluePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: unity-catalog-glue-access
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: GlueFullAccess
+            Effect: Allow
+            Action:
+              - 'glue:*'
+            Resource: '*'
+          - Sid: LakeFormationAccess
+            Effect: Allow
+            Action:
+              - 'lakeformation:GetDataAccess'
+              - 'lakeformation:GrantPermissions'
+              - 'lakeformation:RevokePermissions'
+              - 'lakeformation:ListPermissions'
+            Resource: '*'
+      Roles:
+        - !Ref UnityCatalogMetastoreRole
+
+  # External Location IAM Role (for specific S3 paths)
+  ExternalLocationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: unity-catalog-external-location-role
+      Description: IAM role for Unity Catalog external locations
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::414351767826:root'  # Databricks Control Plane
+            Action: 'sts:AssumeRole'
+            Condition:
+              StringEquals:
+                'sts:ExternalId': 'databricks-external-location'
+      Tags:
+        - Key: Name
+          Value: unity-catalog-external-location-role
+
+  # External Location S3 Policy
+  ExternalLocationS3Policy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: external-location-s3-access
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ExternalLocationFullAccess
+            Effect: Allow
+            Action:
+              - 's3:GetObject'
+              - 's3:PutObject'
+              - 's3:DeleteObject'
+              - 's3:ListBucket'
+              - 's3:GetBucketLocation'
+              - 's3:GetObjectVersion'
+            Resource:
+              - !Sub 'arn:aws:s3:::${CommercialS3BucketName}/bronze/*'
+              - !Sub 'arn:aws:s3:::${CommercialS3BucketName}/silver/*'
+              - !Sub 'arn:aws:s3:::${CommercialS3BucketName}/gold/*'
+              - !Sub 'arn:aws:s3:::${CommercialS3BucketName}'
+              - !Sub 'arn:aws:s3:::${GovS3BucketName}/base-house/*'
+              - !Sub 'arn:aws:s3:::${GovS3BucketName}'
+      Roles:
+        - !Ref ExternalLocationRole
+
+Outputs:
+  CrossAccountRoleArn:
+    Description: ARN of cross-account role for Gov to Commercial access
+    Value: !GetAtt CommercialCrossAccountRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-CrossAccountRole-ARN'
+
+  UnityCatalogMetastoreRoleArn:
+    Description: ARN of Unity Catalog metastore role
+    Value: !GetAtt UnityCatalogMetastoreRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-UnityCatalogMetastoreRole-ARN'
+
+  ExternalLocationRoleArn:
+    Description: ARN of Unity Catalog external location role
+    Value: !GetAtt ExternalLocationRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-ExternalLocationRole-ARN'
+
+  CrossAccountRoleName:
+    Description: Name of cross-account role
+    Value: !Ref CommercialCrossAccountRole
+
+  UnityCatalogMetastoreRoleName:
+    Description: Name of Unity Catalog metastore role
+    Value: !Ref UnityCatalogMetastoreRole
+
+  ExternalLocationRoleName:
+    Description: Name of external location role
+    Value: !Ref ExternalLocationRole

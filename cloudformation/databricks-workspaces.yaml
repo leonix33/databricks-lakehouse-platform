@@ -1,0 +1,420 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Databricks Workspace Infrastructure - Dev and Prod Environments'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - prod
+    Description: Environment type for workspace
+
+  DatabricksAccountId:
+    Type: String
+    Description: Databricks Account ID (from Databricks console)
+    NoEcho: true
+
+  VpcCIDR:
+    Type: String
+    Default: 10.0.0.0/16
+    Description: CIDR block for VPC
+
+  PublicSubnet1CIDR:
+    Type: String
+    Default: 10.0.1.0/24
+    Description: CIDR for public subnet 1
+
+  PublicSubnet2CIDR:
+    Type: String
+    Default: 10.0.2.0/24
+    Description: CIDR for public subnet 2
+
+  PrivateSubnet1CIDR:
+    Type: String
+    Default: 10.0.10.0/24
+    Description: CIDR for private subnet 1
+
+  PrivateSubnet2CIDR:
+    Type: String
+    Default: 10.0.11.0/24
+    Description: CIDR for private subnet 2
+
+  AllowedIPRange:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: IP range allowed to access workspace (restrict in production)
+
+Conditions:
+  IsProd: !Equals [!Ref Environment, prod]
+
+Resources:
+  # VPC for Databricks Workspace
+  DatabricksVPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCIDR
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - Key: Name
+          Value: !Sub 'databricks-${Environment}-vpc'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: databricks-lakehouse
+
+  # Internet Gateway
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub 'databricks-${Environment}-igw'
+
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      InternetGatewayId: !Ref InternetGateway
+      VpcId: !Ref DatabricksVPC
+
+  # Public Subnets
+  PublicSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref DatabricksVPC
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Ref PublicSubnet1CIDR
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: !Sub 'databricks-${Environment}-public-subnet-1'
+
+  PublicSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref DatabricksVPC
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Ref PublicSubnet2CIDR
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: !Sub 'databricks-${Environment}-public-subnet-2'
+
+  # Private Subnets for Databricks Clusters
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref DatabricksVPC
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Ref PrivateSubnet1CIDR
+      Tags:
+        - Key: Name
+          Value: !Sub 'databricks-${Environment}-private-subnet-1'
+
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref DatabricksVPC
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Ref PrivateSubnet2CIDR
+      Tags:
+        - Key: Name
+          Value: !Sub 'databricks-${Environment}-private-subnet-2'
+
+  # NAT Gateway for private subnets
+  NatGatewayEIP:
+    Type: AWS::EC2::EIP
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      Domain: vpc
+
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatGatewayEIP.AllocationId
+      SubnetId: !Ref PublicSubnet1
+      Tags:
+        - Key: Name
+          Value: !Sub 'databricks-${Environment}-nat'
+
+  # Route Tables
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref DatabricksVPC
+      Tags:
+        - Key: Name
+          Value: !Sub 'databricks-${Environment}-public-rt'
+
+  DefaultPublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref PublicSubnet1
+
+  PublicSubnet2RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref PublicSubnet2
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref DatabricksVPC
+      Tags:
+        - Key: Name
+          Value: !Sub 'databricks-${Environment}-private-rt'
+
+  DefaultPrivateRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway
+
+  PrivateSubnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      SubnetId: !Ref PrivateSubnet1
+
+  PrivateSubnet2RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      SubnetId: !Ref PrivateSubnet2
+
+  # Security Groups
+  DatabricksSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub 'databricks-${Environment}-sg'
+      GroupDescription: Security group for Databricks workspace
+      VpcId: !Ref DatabricksVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: !Ref AllowedIPRange
+          Description: HTTPS access to workspace
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref AllowedIPRange
+          Description: SSH access (restrict in production)
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+          Description: Allow all outbound traffic
+      Tags:
+        - Key: Name
+          Value: !Sub 'databricks-${Environment}-sg'
+
+  # Self-referencing rule for cluster communication
+  DatabricksSecurityGroupIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref DatabricksSecurityGroup
+      IpProtocol: -1
+      SourceSecurityGroupId: !Ref DatabricksSecurityGroup
+      Description: Allow all traffic within security group
+
+  # S3 Bucket for Databricks Root Storage (DBFS)
+  DatabricksRootBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'databricks-${Environment}-root-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Name
+          Value: !Sub 'databricks-${Environment}-root'
+        - Key: Environment
+          Value: !Ref Environment
+
+  # S3 Bucket Policy
+  DatabricksRootBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DatabricksRootBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowDatabricksAccess
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:role/databricks-${Environment}-workspace-role'
+            Action:
+              - 's3:GetObject'
+              - 's3:PutObject'
+              - 's3:DeleteObject'
+              - 's3:ListBucket'
+            Resource:
+              - !Sub '${DatabricksRootBucket.Arn}/*'
+              - !GetAtt DatabricksRootBucket.Arn
+
+  # IAM Role for Databricks Workspace
+  DatabricksWorkspaceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'databricks-${Environment}-workspace-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: 'sts:AssumeRole'
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::414351767826:root'  # Databricks AWS Account
+            Action: 'sts:AssumeRole'
+            Condition:
+              StringEquals:
+                'sts:ExternalId': !Ref DatabricksAccountId
+      ManagedPolicyArns:
+        - 'arn:aws:iam::aws:policy/AmazonS3FullAccess'
+      Tags:
+        - Key: Name
+          Value: !Sub 'databricks-${Environment}-workspace-role'
+
+  # IAM Policy for cross-account access
+  DatabricksCrossAccountPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: !Sub 'databricks-${Environment}-cross-account-policy'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowDatabricksManagement
+            Effect: Allow
+            Action:
+              - 'ec2:*'
+              - 's3:*'
+              - 'iam:PassRole'
+              - 'iam:CreateServiceLinkedRole'
+              - 'sts:AssumeRole'
+            Resource: '*'
+      Roles:
+        - !Ref DatabricksWorkspaceRole
+
+  # Instance Profile for Databricks Clusters
+  DatabricksInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: !Sub 'databricks-${Environment}-instance-profile'
+      Roles:
+        - !Ref DatabricksWorkspaceRole
+
+  # CloudWatch Log Group for Databricks
+  DatabricksLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/databricks/${Environment}'
+      RetentionInDays: !If [IsProd, 90, 30]
+
+  # KMS Key for Databricks Encryption
+  DatabricksKMSKey:
+    Type: AWS::KMS::Key
+    Condition: IsProd
+    Properties:
+      Description: !Sub 'KMS key for Databricks ${Environment} workspace encryption'
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: Enable IAM User Permissions
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: Allow Databricks to use the key
+            Effect: Allow
+            Principal:
+              AWS: !GetAtt DatabricksWorkspaceRole.Arn
+            Action:
+              - 'kms:Decrypt'
+              - 'kms:Encrypt'
+              - 'kms:GenerateDataKey'
+            Resource: '*'
+
+  DatabricksKMSKeyAlias:
+    Type: AWS::KMS::Alias
+    Condition: IsProd
+    Properties:
+      AliasName: !Sub 'alias/databricks-${Environment}'
+      TargetKeyId: !Ref DatabricksKMSKey
+
+Outputs:
+  VPCId:
+    Description: VPC ID for Databricks
+    Value: !Ref DatabricksVPC
+    Export:
+      Name: !Sub '${AWS::StackName}-VPC-ID'
+
+  PrivateSubnet1Id:
+    Description: Private Subnet 1 ID
+    Value: !Ref PrivateSubnet1
+    Export:
+      Name: !Sub '${AWS::StackName}-PrivateSubnet1-ID'
+
+  PrivateSubnet2Id:
+    Description: Private Subnet 2 ID
+    Value: !Ref PrivateSubnet2
+    Export:
+      Name: !Sub '${AWS::StackName}-PrivateSubnet2-ID'
+
+  SecurityGroupId:
+    Description: Security Group ID for Databricks
+    Value: !Ref DatabricksSecurityGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-SecurityGroup-ID'
+
+  RootBucketName:
+    Description: S3 Root Bucket for Databricks
+    Value: !Ref DatabricksRootBucket
+    Export:
+      Name: !Sub '${AWS::StackName}-RootBucket-Name'
+
+  WorkspaceRoleArn:
+    Description: IAM Role ARN for Databricks Workspace
+    Value: !GetAtt DatabricksWorkspaceRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-WorkspaceRole-ARN'
+
+  InstanceProfileArn:
+    Description: Instance Profile ARN for Databricks Clusters
+    Value: !GetAtt DatabricksInstanceProfile.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-InstanceProfile-ARN'
+
+  LogGroupName:
+    Description: CloudWatch Log Group Name
+    Value: !Ref DatabricksLogGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-LogGroup-Name'
+
+  KMSKeyId:
+    Description: KMS Key ID for encryption (Prod only)
+    Value: !If [IsProd, !Ref DatabricksKMSKey, 'N/A']
+    Export:
+      Name: !Sub '${AWS::StackName}-KMS-Key-ID'

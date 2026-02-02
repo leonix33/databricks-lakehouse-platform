@@ -1,0 +1,23 @@
+.DS_Store
+.env
+.env.*
+*.log
+*.tmp
+*.swp
+*.swo
+__pycache__/
+*.pyc
+
+# Deployment artifacts
+*-info.json
+
+# Terraform (if ever used)
+*.tfstate
+*.tfstate.*
+.terraform/
+
+# Databricks artifacts
+.databricks/
+
+# OS
+Thumbs.db

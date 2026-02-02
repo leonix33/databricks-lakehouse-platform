@@ -1,0 +1,426 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'S3 Data Lake Buckets with Medallion Architecture'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - prod
+
+  ProjectName:
+    Type: String
+    Default: databricks-lakehouse
+
+  RetentionDays:
+    Type: Number
+    Default: 90
+    Description: Number of days to retain data in Standard tier
+
+  EnableVersioning:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+
+Conditions:
+  IsProd: !Equals [!Ref Environment, prod]
+  EnableVer: !Equals [!Ref EnableVersioning, 'true']
+
+Resources:
+  # Bronze Layer - Raw Data
+  BronzeBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${ProjectName}-bronze-${Environment}-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration: !If
+        - EnableVer
+        - Status: Enabled
+        - !Ref AWS::NoValue
+      LifecycleConfiguration:
+        Rules:
+          - Id: TransitionToIA
+            Status: Enabled
+            Transitions:
+              - TransitionInDays: 30
+                StorageClass: STANDARD_IA
+              - TransitionInDays: 90
+                StorageClass: INTELLIGENT_TIERING
+          - Id: ExpireOldVersions
+            Status: Enabled
+            NoncurrentVersionExpirationInDays: 30
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-bronze-${Environment}'
+        - Key: Layer
+          Value: bronze
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: DataClassification
+          Value: raw
+
+  # Silver Layer - Cleaned/Validated Data
+  SilverBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${ProjectName}-silver-${Environment}-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration: !If
+        - EnableVer
+        - Status: Enabled
+        - !Ref AWS::NoValue
+      LifecycleConfiguration:
+        Rules:
+          - Id: TransitionToIA
+            Status: Enabled
+            Transitions:
+              - TransitionInDays: 60
+                StorageClass: STANDARD_IA
+              - TransitionInDays: 180
+                StorageClass: INTELLIGENT_TIERING
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-silver-${Environment}'
+        - Key: Layer
+          Value: silver
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: DataClassification
+          Value: cleaned
+
+  # Gold Layer - Business-Ready Data
+  GoldBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${ProjectName}-gold-${Environment}-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration: !If
+        - EnableVer
+        - Status: Enabled
+        - !Ref AWS::NoValue
+      LifecycleConfiguration:
+        Rules:
+          - Id: RetainLongTerm
+            Status: Enabled
+            Transitions:
+              - TransitionInDays: 90
+                StorageClass: STANDARD_IA
+              - TransitionInDays: 365
+                StorageClass: GLACIER
+      ReplicationConfiguration: !If
+        - IsProd
+        - Role: !GetAtt ReplicationRole.Arn
+          Rules:
+            - Id: ReplicateGold
+              Status: Enabled
+              Priority: 1
+              Filter:
+                Prefix: ''
+              Destination:
+                Bucket: !Sub 'arn:aws:s3:::${ProjectName}-gold-backup-${AWS::AccountId}'
+                ReplicationTime:
+                  Status: Enabled
+                  Time:
+                    Minutes: 15
+                Metrics:
+                  Status: Enabled
+                  EventThreshold:
+                    Minutes: 15
+        - !Ref AWS::NoValue
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-gold-${Environment}'
+        - Key: Layer
+          Value: gold
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: DataClassification
+          Value: curated
+
+  # Unstructured Data (Loch Ness)
+  UnstructuredBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${ProjectName}-loch-ness-${Environment}-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration: !If
+        - EnableVer
+        - Status: Enabled
+        - !Ref AWS::NoValue
+      LifecycleConfiguration:
+        Rules:
+          - Id: TransitionLargeFiles
+            Status: Enabled
+            Transitions:
+              - TransitionInDays: 30
+                StorageClass: STANDARD_IA
+              - TransitionInDays: 90
+                StorageClass: GLACIER
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      NotificationConfiguration:
+        LambdaConfigurations:
+          - Event: 's3:ObjectCreated:*'
+            Function: !GetAtt MetadataProcessorFunction.Arn
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-loch-ness-${Environment}'
+        - Key: Layer
+          Value: unstructured
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Iceberg Tables Bucket
+  IcebergBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${ProjectName}-iceberg-${Environment}-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration: !If
+        - EnableVer
+        - Status: Enabled
+        - !Ref AWS::NoValue
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-iceberg-${Environment}'
+        - Key: Format
+          Value: iceberg
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Backup Bucket (Prod Only)
+  GoldBackupBucket:
+    Type: AWS::S3::Bucket
+    Condition: IsProd
+    Properties:
+      BucketName: !Sub '${ProjectName}-gold-backup-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  # Replication Role (Prod Only)
+  ReplicationRole:
+    Type: AWS::IAM::Role
+    Condition: IsProd
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: s3.amazonaws.com
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - 'arn:aws:iam::aws:policy/AmazonS3FullAccess'
+
+  # Lambda for Metadata Processing
+  MetadataProcessorFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProjectName}-metadata-processor-${Environment}'
+      Runtime: python3.11
+      Handler: index.lambda_handler
+      Role: !GetAtt MetadataProcessorRole.Arn
+      Timeout: 60
+      MemorySize: 512
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          METADATA_TABLE: !Sub '${ProjectName}_metadata'
+      Code:
+        ZipFile: |
+          import json
+          import boto3
+          import os
+          from datetime import datetime
+          
+          s3 = boto3.client('s3')
+          dynamodb = boto3.resource('dynamodb')
+          
+          def lambda_handler(event, context):
+              """Process S3 object metadata and store in DynamoDB"""
+              
+              for record in event['Records']:
+                  bucket = record['s3']['bucket']['name']
+                  key = record['s3']['object']['key']
+                  size = record['s3']['object']['size']
+                  
+                  # Get object metadata
+                  try:
+                      response = s3.head_object(Bucket=bucket, Key=key)
+                      
+                      metadata = {
+                          'object_key': key,
+                          'bucket': bucket,
+                          'size_bytes': size,
+                          'last_modified': response['LastModified'].isoformat(),
+                          'content_type': response.get('ContentType', 'unknown'),
+                          'etag': response['ETag'],
+                          'ingestion_timestamp': datetime.utcnow().isoformat(),
+                          'environment': os.environ['ENVIRONMENT']
+                      }
+                      
+                      # Store in DynamoDB
+                      table = dynamodb.Table(os.environ['METADATA_TABLE'])
+                      table.put_item(Item=metadata)
+                      
+                      print(f"Processed metadata for {key}")
+                      
+                  except Exception as e:
+                      print(f"Error processing {key}: {str(e)}")
+                      raise
+              
+              return {
+                  'statusCode': 200,
+                  'body': json.dumps('Metadata processed successfully')
+              }
+
+  MetadataProcessorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - 'arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+        - 'arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess'
+        - 'arn:aws:iam::aws:policy/AmazonDynamoDBFullAccess'
+
+  # Lambda Permission for S3
+  MetadataProcessorPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref MetadataProcessorFunction
+      Action: 'lambda:InvokeFunction'
+      Principal: s3.amazonaws.com
+      SourceArn: !GetAtt UnstructuredBucket.Arn
+
+  # DynamoDB Table for Metadata
+  MetadataTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${ProjectName}_metadata_${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: object_key
+          AttributeType: S
+        - AttributeName: ingestion_timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: object_key
+          KeyType: HASH
+        - AttributeName: ingestion_timestamp
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-metadata'
+        - Key: Environment
+          Value: !Ref Environment
+
+Outputs:
+  BronzeBucketName:
+    Description: Bronze layer S3 bucket name
+    Value: !Ref BronzeBucket
+    Export:
+      Name: !Sub '${AWS::StackName}-Bronze-Bucket'
+
+  SilverBucketName:
+    Description: Silver layer S3 bucket name
+    Value: !Ref SilverBucket
+    Export:
+      Name: !Sub '${AWS::StackName}-Silver-Bucket'
+
+  GoldBucketName:
+    Description: Gold layer S3 bucket name
+    Value: !Ref GoldBucket
+    Export:
+      Name: !Sub '${AWS::StackName}-Gold-Bucket'
+
+  UnstructuredBucketName:
+    Description: Unstructured data bucket name
+    Value: !Ref UnstructuredBucket
+    Export:
+      Name: !Sub '${AWS::StackName}-Unstructured-Bucket'
+
+  IcebergBucketName:
+    Description: Iceberg tables bucket name
+    Value: !Ref IcebergBucket
+    Export:
+      Name: !Sub '${AWS::StackName}-Iceberg-Bucket'
+
+  BucketNames:
+    Description: All data lake bucket names
+    Value: !Sub |
+      Bronze: ${BronzeBucket}
+      Silver: ${SilverBucket}
+      Gold: ${GoldBucket}
+      Unstructured: ${UnstructuredBucket}
+      Iceberg: ${IcebergBucket}
+
+  MetadataTableName:
+    Description: DynamoDB metadata table name
+    Value: !Ref MetadataTable
+    Export:
+      Name: !Sub '${AWS::StackName}-Metadata-Table'
+
+  MetadataProcessorArn:
+    Description: Metadata processor Lambda ARN
+    Value: !GetAtt MetadataProcessorFunction.Arn
