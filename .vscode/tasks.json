@@ -1,0 +1,13 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "git-commit-push-databricks",
+			"type": "shell",
+			"command": "git add . && git commit -m \"Add architecture diagrams and governance updates\" && git push origin main",
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "none"
+		}
+	]
+}

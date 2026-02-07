@@ -1,0 +1,49 @@
+<mxfile host="app.diagrams.net" modified="2026-02-02T00:00:00.000Z" agent="GitHub Copilot" version="22.1.0">
+  <diagram name="CloudFormation Orchestration">
+    <mxGraphModel dx="1150" dy="720" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="850">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="2" value="master-stack.yaml" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="420" y="60" width="260" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="3" value="databricks-workspaces.yaml" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="120" y="200" width="260" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="4" value="cross-account-iam.yaml" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="420" y="200" width="260" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="5" value="data-lake-buckets.yaml" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="720" y="200" width="260" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="6" value="VPC/Subnets" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#94a3b8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="300" width="260" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="7" value="IAM Roles/Policies" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#94a3b8;" vertex="1" parent="1">
+          <mxGeometry x="420" y="300" width="260" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="8" value="S3 + Lambda + DynamoDB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#94a3b8;" vertex="1" parent="1">
+          <mxGeometry x="720" y="300" width="260" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="9" value="" style="endArrow=block;html=1;strokeColor=#64748b;" edge="1" parent="1" source="2" target="3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="10" value="" style="endArrow=block;html=1;strokeColor=#64748b;" edge="1" parent="1" source="2" target="4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="11" value="" style="endArrow=block;html=1;strokeColor=#64748b;" edge="1" parent="1" source="2" target="5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="12" value="" style="endArrow=block;html=1;strokeColor=#64748b;" edge="1" parent="1" source="3" target="6">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="13" value="" style="endArrow=block;html=1;strokeColor=#64748b;" edge="1" parent="1" source="4" target="7">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="14" value="" style="endArrow=block;html=1;strokeColor=#64748b;" edge="1" parent="1" source="5" target="8">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

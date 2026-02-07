@@ -1,0 +1,40 @@
+<mxfile host="app.diagrams.net" modified="2026-02-02T00:00:00.000Z" agent="GitHub Copilot" version="22.1.0">
+  <diagram name="Unity Catalog Structure">
+    <mxGraphModel dx="1150" dy="720" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="850">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="2" value="Metastore" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="440" y="60" width="220" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="3" value="gov_raw" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="120" y="180" width="200" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="4" value="commercial_raw" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="340" y="180" width="220" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="5" value="commercial_silver" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="580" y="180" width="220" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="6" value="commercial_gold" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="820" y="180" width="220" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="7" value="redshift" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="120" y="280" width="200" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="8" value="iceberg" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="340" y="280" width="220" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="9" value="validated" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="580" y="280" width="220" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="10" value="analytics" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="820" y="280" width="220" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="11" value="ml_features" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="820" y="350" width="220" height="50" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

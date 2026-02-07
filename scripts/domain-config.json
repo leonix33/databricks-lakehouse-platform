@@ -1,0 +1,15 @@
+{
+  "domains": ["core"],
+  "sandbox": {
+    "catalog": "sandbox",
+    "schema_prefix": "common_work"
+  },
+  "spns": {
+    "dev": {
+      "core": ["spn-core-dev"]
+    },
+    "prod": {
+      "core": ["spn-core-prod"]
+    }
+  }
+}

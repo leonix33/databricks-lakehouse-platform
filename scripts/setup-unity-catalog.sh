@@ -20,6 +20,8 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 
 # Load deployment info
 DEPLOYMENT_INFO="${PROJECT_ROOT}/deployment-info.json"
+DOMAIN_CONFIG="${SCRIPT_DIR}/domain-config.json"
+ENVIRONMENT=$(jq -r '.environment' "$DEPLOYMENT_INFO")
 
 log_info() { echo -e "${BLUE}[INFO]${NC} $1"; }
 log_success() { echo -e "${GREEN}[SUCCESS]${NC} $1"; }
@@ -44,6 +46,18 @@ check_prerequisites() {
     fi
     
     log_success "Prerequisites met"
+}
+
+load_domain_config() {
+    if [ -f "$DOMAIN_CONFIG" ]; then
+        mapfile -t DOMAINS < <(jq -r '.domains[]' "$DOMAIN_CONFIG")
+        SANDBOX_CATALOG=$(jq -r '.sandbox.catalog // "sandbox"' "$DOMAIN_CONFIG")
+        SANDBOX_SCHEMA_PREFIX=$(jq -r '.sandbox.schema_prefix // "common_work"' "$DOMAIN_CONFIG")
+    else
+        DOMAINS=("core")
+        SANDBOX_CATALOG="sandbox"
+        SANDBOX_SCHEMA_PREFIX="common_work"
+    fi
 }
 
 create_metastore() {
@@ -200,6 +214,24 @@ create_catalogs() {
         --name commercial_gold \
         --comment "Commercial gold layer (curated, business-ready)" \
         --properties '{"purpose":"commercial-gold-data"}' || true
+
+    # Domain catalogs (optional)
+    for domain in "${DOMAINS[@]}"; do
+        databricks unity-catalog catalogs create \
+            --name "${domain}_raw" \
+            --comment "${domain} domain raw data" \
+            --properties "{\"domain\":\"${domain}\",\"layer\":\"raw\"}" || true
+
+        databricks unity-catalog catalogs create \
+            --name "${domain}_silver" \
+            --comment "${domain} domain silver data" \
+            --properties "{\"domain\":\"${domain}\",\"layer\":\"silver\"}" || true
+
+        databricks unity-catalog catalogs create \
+            --name "${domain}_gold" \
+            --comment "${domain} domain gold data" \
+            --properties "{\"domain\":\"${domain}\",\"layer\":\"gold\"}" || true
+    done
     
     log_success "Catalogs created"
 }
@@ -235,6 +267,29 @@ create_schemas() {
         --catalog-name commercial_gold \
         --name ml_features \
         --comment "ML feature tables" || true
+
+    # Domain schemas (optional)
+    for domain in "${DOMAINS[@]}"; do
+        databricks unity-catalog schemas create \
+            --catalog-name "${domain}_raw" \
+            --name landing \
+            --comment "${domain} landing zone" || true
+
+        databricks unity-catalog schemas create \
+            --catalog-name "${domain}_silver" \
+            --name validated \
+            --comment "${domain} validated data" || true
+
+        databricks unity-catalog schemas create \
+            --catalog-name "${domain}_gold" \
+            --name analytics \
+            --comment "${domain} analytics" || true
+
+        databricks unity-catalog schemas create \
+            --catalog-name "${domain}_gold" \
+            --name ml_features \
+            --comment "${domain} ML features" || true
+    done
     
     log_success "Schemas created"
 }
@@ -243,53 +298,127 @@ create_groups() {
     log_info "Creating user groups..."
     
     databricks groups create --group-name metastore-admins || true
-    databricks groups create --group-name data-engineers || true
-    databricks groups create --group-name data-analysts || true
-    databricks groups create --group-name data-scientists || true
+    databricks groups create --group-name platform_admins || true
+    databricks groups create --group-name platform_engineers || true
+    databricks groups create --group-name bronze_readers || true
+
+    for domain in "${DOMAINS[@]}"; do
+        databricks groups create --group-name "${domain}_admins" || true
+        databricks groups create --group-name "${domain}_writers" || true
+        databricks groups create --group-name "${domain}_readers" || true
+    done
     
     log_success "Groups created"
 }
 
 grant_permissions() {
     log_info "Granting permissions..."
-    
-    # Data Engineers - Silver and Gold write access
+
+    # Human users: read-only in domain catalogs
+    for domain in "${DOMAINS[@]}"; do
+        for group in "${domain}_admins" "${domain}_writers" "${domain}_readers"; do
+            databricks unity-catalog grants update \
+                --catalog "${domain}_raw" \
+                --principal "$group" \
+                --privilege USE_CATALOG || true
+
+            databricks unity-catalog grants update \
+                --catalog "${domain}_silver" \
+                --principal "$group" \
+                --privilege USE_CATALOG || true
+
+            databricks unity-catalog grants update \
+                --catalog "${domain}_gold" \
+                --principal "$group" \
+                --privilege USE_CATALOG || true
+
+            databricks unity-catalog grants update \
+                --schema "${domain}_raw.landing" \
+                --principal "$group" \
+                --privilege SELECT || true
+
+            databricks unity-catalog grants update \
+                --schema "${domain}_silver.validated" \
+                --principal "$group" \
+                --privilege SELECT || true
+
+            databricks unity-catalog grants update \
+                --schema "${domain}_gold.analytics" \
+                --principal "$group" \
+                --privilege SELECT || true
+        done
+    done
+
+    # Shared read-only access to Bronze layer
     databricks unity-catalog grants update \
-        --catalog commercial_silver \
-        --principal data-engineers \
+        --catalog commercial_raw \
+        --principal bronze_readers \
         --privilege USE_CATALOG || true
-    
+
     databricks unity-catalog grants update \
-        --catalog commercial_silver \
-        --principal data-engineers \
-        --privilege CREATE_SCHEMA || true
-    
-    databricks unity-catalog grants update \
-        --catalog commercial_gold \
-        --principal data-engineers \
-        --privilege USE_CATALOG || true
-    
-    # Data Analysts - Gold read access
-    databricks unity-catalog grants update \
-        --catalog commercial_gold \
-        --principal data-analysts \
-        --privilege USE_CATALOG || true
-    
-    databricks unity-catalog grants update \
-        --schema commercial_gold.analytics \
-        --principal data-analysts \
+        --schema commercial_raw.iceberg \
+        --principal bronze_readers \
         --privilege SELECT || true
-    
-    # Data Scientists - ML features access
+
+    # Sandbox: human writes allowed
+    local sandbox_catalog="${SANDBOX_CATALOG}_${ENVIRONMENT}"
+    local sandbox_schema="${SANDBOX_SCHEMA_PREFIX}_${ENVIRONMENT}"
+
+    databricks unity-catalog catalogs create \
+        --name "$sandbox_catalog" \
+        --comment "Sandbox catalog for ${ENVIRONMENT}" \
+        --properties "{\"purpose\":\"sandbox\",\"ttl_days\":\"30\"}" || true
+
+    databricks unity-catalog schemas create \
+        --catalog-name "$sandbox_catalog" \
+        --name "$sandbox_schema" \
+        --comment "Common work area with 30-day cleanup" || true
+
     databricks unity-catalog grants update \
-        --schema commercial_gold.ml_features \
-        --principal data-scientists \
+        --catalog "$sandbox_catalog" \
+        --principal platform_engineers \
         --privilege USE_CATALOG || true
-    
+
     databricks unity-catalog grants update \
-        --schema commercial_gold.ml_features \
-        --principal data-scientists \
+        --schema "${sandbox_catalog}.${sandbox_schema}" \
+        --principal platform_engineers \
         --privilege CREATE_TABLE || true
+
+    for domain in "${DOMAINS[@]}"; do
+        databricks unity-catalog grants update \
+            --schema "${sandbox_catalog}.${sandbox_schema}" \
+            --principal "${domain}_writers" \
+            --privilege CREATE_TABLE || true
+    done
+
+    # SPNs: write access to domain catalogs
+    if [ -f "$DOMAIN_CONFIG" ]; then
+        mapfile -t SPN_DOMAINS < <(jq -r ".spns.${ENVIRONMENT} | keys[]" "$DOMAIN_CONFIG" 2>/dev/null || true)
+        for domain in "${SPN_DOMAINS[@]}"; do
+            mapfile -t SPNS < <(jq -r ".spns.${ENVIRONMENT}.${domain}[]" "$DOMAIN_CONFIG")
+            for spn in "${SPNS[@]}"; do
+                databricks unity-catalog grants update \
+                    --catalog "${domain}_silver" \
+                    --principal "$spn" \
+                    --privilege CREATE_SCHEMA || true
+
+                databricks unity-catalog grants update \
+                    --schema "${domain}_silver.validated" \
+                    --principal "$spn" \
+                    --privilege CREATE_TABLE || true
+
+                databricks unity-catalog grants update \
+                    --schema "${domain}_gold.analytics" \
+                    --principal "$spn" \
+                    --privilege CREATE_TABLE || true
+
+                databricks unity-catalog grants update \
+                    --schema "${domain}_gold.ml_features" \
+                    --principal "$spn" \
+                    --privilege CREATE_TABLE || true
+            done
+        done
+    fi
     
     log_success "Permissions granted"
 }
@@ -314,6 +443,7 @@ main() {
     echo ""
     
     check_prerequisites
+    load_domain_config
     
     METASTORE_ID=$(create_metastore)
     create_storage_credentials
